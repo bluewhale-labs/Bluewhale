@@ -40,14 +40,14 @@
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.2",
     "@redishfish/bluewhale-spec": "workspace:*",
-    "@stellar/stellar-sdk": "^17.4.0",
-    "@stryker-mutator/core": "^8.6.0",
-    "@stryker-mutator/vitest-runner": "^8.6.0",
-    "@stryker-mutator/typescript-checker": "^8.6.0",
-    "eslint": "^10.15.0",
+    "@stellar/stellar-sdk": "^17.5.0",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@stryker-mutator/typescript-checker": "^10.1.1",
+    "eslint": "^10.16.0",
     "tsup": "^9.0.0",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.1"
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "commander": "^15.1.0",
