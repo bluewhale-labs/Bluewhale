@@ -1,0 +1,579 @@
+package routing
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/REDISHFISH/BLUEWHALE/packages/core-go/address"
+)
+
+const (
+	testBaseG = "GAYCUYT553C5LHVE2XPW5GMEJT4BXGM7AHMJWLAPZP53KJO7EIQADRSI"
+	testMuxed = "MAYCUYT553C5LHVE2XPW5GMEJT4BXGM7AHMJWLAPZP53KJO7EIQACABAAAAAAAAAAEVIG"
+)
+
+func TestExtractRouting_RoutingMatrix(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    RoutingInput
+		expected RoutingResult
+	}{
+		{
+			name: "g_address_without_memo_routes_none",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "none",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "memo-id",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "100",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("100"),
+				RoutingSource:          "memo",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "memo-id-zero",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "0",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("0"),
+				RoutingSource:          "memo",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "memo-id-max-uint64",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "18446744073709551615",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("18446744073709551615"),
+				RoutingSource:          "memo",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "memo-id-empty",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnMemoIDInvalidFormat,
+						Severity: "warn",
+						Message:  "MEMO_ID was empty, non-numeric, or exceeded uint64 max.",
+					},
+				},
+			},
+		},
+		{
+			name: "memo-id-non-numeric",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "abc",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnMemoIDInvalidFormat,
+						Severity: "warn",
+						Message:  "MEMO_ID was empty, non-numeric, or exceeded uint64 max.",
+					},
+				},
+			},
+		},
+		{
+			name: "memo-id-overflow",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "18446744073709551616",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnMemoIDInvalidFormat,
+						Severity: "warn",
+						Message:  "MEMO_ID was empty, non-numeric, or exceeded uint64 max.",
+					},
+				},
+			},
+		},
+		{
+			name: "memo-id-normalization",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "id",
+				MemoValue:   "007",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("7"),
+				RoutingSource:          "memo",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnNonCanonicalRoutingID,
+						Severity: "warn",
+						Message:  "Memo routing ID had leading zeros. Normalized to canonical decimal.",
+						Normalization: &address.Normalization{
+							Original:   "007",
+							Normalized: "7",
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "memo-text",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "text",
+				MemoValue:   "200",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("200"),
+				RoutingSource:          "memo",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "memo-hash",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "hash",
+				MemoValue:   "not-a-routing-id",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnUnsupportedMemoType,
+						Severity: "warn",
+						Message:  "Memo type hash is not supported for routing.",
+						Context: &address.WarningContext{
+							MemoType: "hash",
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "memo-return",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "return",
+				MemoValue:   "also-not-a-routing-id",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnUnsupportedMemoType,
+						Severity: "warn",
+						Message:  "Memo type return is not supported for routing.",
+						Context: &address.WarningContext{
+							MemoType: "return",
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "g_address_with_unknown_memo_type_warns_unknown",
+			input: RoutingInput{
+				Destination: testBaseG,
+				MemoType:    "memo_blob",
+				MemoValue:   "opaque",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              nil,
+				RoutingSource:          "none",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnUnsupportedMemoType,
+						Severity: "warn",
+						Message:  "Unrecognized memo type: memo_blob",
+						Context: &address.WarningContext{
+							MemoType: "unknown",
+						},
+					},
+				},
+			},
+		},
+		{
+			name: "muxed",
+			input: RoutingInput{
+				Destination: testMuxed,
+				MemoType:    "none",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("9007199254740993"),
+				RoutingSource:          "muxed",
+				Warnings:               []address.Warning{},
+			},
+		},
+		{
+			name: "m_address_with_routing_memo_warns_memo_present_with_muxed",
+			input: RoutingInput{
+				Destination: testMuxed,
+				MemoType:    "id",
+				MemoValue:   "42",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("9007199254740993"),
+				RoutingSource:          "muxed",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnMemoPresentWithMuxed,
+						Severity: "warn",
+						Message:  "Routing ID found in both M-address and Memo. M-address ID takes precedence.",
+					},
+				},
+			},
+		},
+		{
+			name: "m_address_with_non_routing_memo_warns_memo_ignored",
+			input: RoutingInput{
+				Destination: testMuxed,
+				MemoType:    "text",
+				MemoValue:   "not-a-routing-id",
+			},
+			expected: RoutingResult{
+				DestinationBaseAccount: testBaseG,
+				RoutingID:              NewRoutingID("9007199254740993"),
+				RoutingSource:          "muxed",
+				Warnings: []address.Warning{
+					{
+						Code:     address.WarnMemoIgnoredForMuxed,
+						Severity: "info",
+						Message:  "Memo present with M-address. Any potential routing ID in memo is ignored.",
+					},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			assertRoutingResult(t, ExtractRouting(tt.input), tt.expected)
+		})
+	}
+}
+
+func TestExtractRouting_ContractSourceClearsRoutingState(t *testing.T) {
+	t.Run("contract-source", func(t *testing.T) {
+		contractAddress, err := address.EncodeStrKey(address.VersionByteC, make([]byte, 32))
+		if err != nil {
+			t.Fatalf("failed to generate contract address: %v", err)
+		}
+
+		result := ExtractRouting(RoutingInput{
+			Destination:   testBaseG,
+			MemoType:      "id",
+			MemoValue:     "100",
+			SourceAccount: contractAddress,
+		})
+
+		expected := RoutingResult{
+			RoutingSource: "none",
+			Warnings: []address.Warning{
+				{
+					Code:     address.WarnContractSenderDetected,
+					Severity: "info",
+					Message:  "Contract source detected. Routing state cleared.",
+				},
+			},
+		}
+
+		assertRoutingResult(t, result, expected)
+	})
+}
+
+func TestExtractRouting_ContractSenderDetection(t *testing.T) {
+	contractAddress, err := address.EncodeStrKey(address.VersionByteC, make([]byte, 32))
+	if err != nil {
+		t.Fatalf("failed to generate contract address: %v", err)
+	}
+
+	contractSenderResult := RoutingResult{
+		RoutingSource: "none",
+		Warnings: []address.Warning{{
+			Code:     address.WarnContractSenderDetected,
+			Severity: "info",
+			Message:  "Contract source detected. Routing state cleared.",
+		}},
+	}
+
+	t.Run("contract source clears routing state", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			input RoutingInput
+		}{
+			{
+				name: "G destination with MEMO_ID",
+				input: RoutingInput{
+					Destination:   testBaseG,
+					MemoType:      "id",
+					MemoValue:     "100",
+					SourceAccount: contractAddress,
+				},
+			},
+			{
+				name: "G destination without memo",
+				input: RoutingInput{
+					Destination:   testBaseG,
+					MemoType:      "none",
+					SourceAccount: contractAddress,
+				},
+			},
+			{
+				name: "M destination",
+				input: RoutingInput{
+					Destination:   testMuxed,
+					MemoType:      "none",
+					SourceAccount: contractAddress,
+				},
+			},
+			{
+				name: "lowercase contract source",
+				input: RoutingInput{
+					Destination:   testBaseG,
+					MemoType:      "id",
+					MemoValue:     "100",
+					SourceAccount: strings.ToLower(contractAddress),
+				},
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				assertRoutingResult(t, ExtractRouting(tt.input), contractSenderResult)
+			})
+		}
+	})
+
+	t.Run("non-contract source proceeds normally", func(t *testing.T) {
+		memoRouted := RoutingResult{
+			DestinationBaseAccount: testBaseG,
+			RoutingID:              NewRoutingID("100"),
+			RoutingSource:          "memo",
+			Warnings:               []address.Warning{},
+		}
+
+		tests := []struct {
+			name     string
+			input    RoutingInput
+			expected RoutingResult
+		}{
+			{
+				name: "G source routes via memo",
+				input: RoutingInput{
+					Destination:   testBaseG,
+					MemoType:      "id",
+					MemoValue:     "100",
+					SourceAccount: testBaseG,
+				},
+				expected: memoRouted,
+			},
+			{
+				name: "M source routes via muxed destination",
+				input: RoutingInput{
+					Destination:   testMuxed,
+					MemoType:      "none",
+					SourceAccount: testMuxed,
+				},
+				expected: RoutingResult{
+					DestinationBaseAccount: testBaseG,
+					RoutingID:              NewRoutingID("9007199254740993"),
+					RoutingSource:          "muxed",
+					Warnings:               []address.Warning{},
+				},
+			},
+			{
+				name: "unparseable source is ignored",
+				input: RoutingInput{
+					Destination:   testBaseG,
+					MemoType:      "id",
+					MemoValue:     "100",
+					SourceAccount: "not-an-address",
+				},
+				expected: memoRouted,
+			},
+			{
+				name: "empty source is ignored",
+				input: RoutingInput{
+					Destination: testBaseG,
+					MemoType:    "id",
+					MemoValue:   "100",
+				},
+				expected: memoRouted,
+			},
+		}
+
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				assertRoutingResult(t, ExtractRouting(tt.input), tt.expected)
+			})
+		}
+	})
+}
+
+func assertRoutingResult(t *testing.T, got, want RoutingResult) {
+	t.Helper()
+
+	if got.DestinationBaseAccount != want.DestinationBaseAccount {
+		t.Errorf("DestinationBaseAccount = %v, want %v", got.DestinationBaseAccount, want.DestinationBaseAccount)
+	}
+	if !routingIDEqual(got.RoutingID, want.RoutingID) {
+		t.Errorf("RoutingID = %v, want %v", got.RoutingID.String(), want.RoutingID.String())
+	}
+	if got.RoutingSource != want.RoutingSource {
+		t.Errorf("RoutingSource = %v, want %v", got.RoutingSource, want.RoutingSource)
+	}
+	if !reflect.DeepEqual(got.Warnings, want.Warnings) {
+		t.Errorf("Warnings = %#+v, want %#+v", got.Warnings, want.Warnings)
+	}
+	if !reflect.DeepEqual(got.DestinationError, want.DestinationError) {
+		t.Errorf("DestinationError = %#v, want %#v", got.DestinationError, want.DestinationError)
+	}
+}
+
+func routingIDEqual(a, b *RoutingID) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.String() == b.String()
+}
+
+// ─── Issue #48: context.Context support ──────────────────────────────────────
+
+func TestExtractRoutingWithContext_MemoRequired(t *testing.T) {
+	fetcher := func(_ context.Context, _ string) (bool, error) {
+		return true, nil
+	}
+
+	result := ExtractRoutingWithContext(context.Background(), RoutingInput{
+		Destination: testBaseG,
+		MemoType:    "none",
+	}, fetcher)
+
+	if len(result.Warnings) == 0 {
+		t.Fatal("expected at least one warning for missing required memo")
+	}
+
+	last := result.Warnings[len(result.Warnings)-1]
+	if last.Code != address.WarnMissingRequiredMemo {
+		t.Errorf("last warning code = %v, want %v", last.Code, address.WarnMissingRequiredMemo)
+	}
+}
+
+func TestExtractRoutingWithContext_CancelledContextFailsOpen(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // cancel immediately
+
+	// The fetcher simulates a slow Horizon call that checks ctx.Err().
+	fetcher := func(ctx context.Context, _ string) (bool, error) {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return true, nil
+	}
+
+	result := ExtractRoutingWithContext(ctx, RoutingInput{
+		Destination: testBaseG,
+		MemoType:    "none",
+	}, fetcher)
+
+	// Cancelled context must fail open: no WarnMissingRequiredMemo should appear.
+	for _, w := range result.Warnings {
+		if w.Code == address.WarnMissingRequiredMemo {
+			t.Error("cancelled context should not add WarnMissingRequiredMemo (must fail open)")
+		}
+	}
+
+	// Synchronous routing result is still intact.
+	if result.DestinationBaseAccount != testBaseG {
+		t.Errorf("DestinationBaseAccount = %v, want %v", result.DestinationBaseAccount, testBaseG)
+	}
+}
+
+func TestExtractRoutingWithContext_NilFetcherNoOp(t *testing.T) {
+	result := ExtractRoutingWithContext(context.Background(), RoutingInput{
+		Destination: testBaseG,
+		MemoType:    "none",
+	}, nil)
+
+	assertRoutingResult(t, result, RoutingResult{
+		DestinationBaseAccount: testBaseG,
+		RoutingID:              nil,
+		RoutingSource:          "none",
+		Warnings:               []address.Warning{},
+	})
+}
+
+func TestExtractRoutingWithMemoRequirement_BackwardCompatible(t *testing.T) {
+	// Ensure the deprecated wrapper still works as before.
+	fetcher := func(_ string) (bool, error) { return true, nil }
+
+	result := ExtractRoutingWithMemoRequirement(RoutingInput{
+		Destination: testBaseG,
+		MemoType:    "none",
+	}, fetcher)
+
+	if len(result.Warnings) == 0 {
+		t.Fatal("expected at least one warning for missing required memo (backward-compat)")
+	}
+
+	last := result.Warnings[len(result.Warnings)-1]
+	if last.Code != address.WarnMissingRequiredMemo {
+		t.Errorf("last warning code = %v, want %v", last.Code, address.WarnMissingRequiredMemo)
+	}
+}

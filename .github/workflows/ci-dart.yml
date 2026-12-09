@@ -1,0 +1,42 @@
+name: ci-dart
+
+on:
+  pull_request:
+    paths:
+      - "packages/core-dart/**"
+      - "spec/**"
+    # `verify-parity` owns this file's CI surface; skip here to avoid
+    # duplicate runs on vectors-only PRs.
+    paths-ignore:
+      - "spec/vectors.json"
+    # Note: paths + paths-ignore combine as an AND across all changed files.
+    # If a PR changes spec/vectors.json *together with* packages/core-dart/**,
+    # this workflow is skipped; verify-parity.yml still runs the identical
+    # commands, so functional coverage is preserved under a different check.
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dart-lang/setup-dart@v1
+      - id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+      - run: cd packages/core-dart && dart pub get
+      - run: cd packages/core-dart && dart format --output=none --set-exit-if-changed .
+      - run: cd packages/core-dart && dart analyze --fatal-infos --fatal-warnings
+      - run: cd packages/core-dart && dart test --coverage=coverage
+      - run: cd packages/core-dart && dart run coverage:format_coverage --lcov --in=coverage --out=coverage/lcov.info --report-on=lib
+      - run: cd packages/core-dart && dart test test/web_compat --platform chrome
+        env:
+          CHROME_EXECUTABLE: ${{ steps.setup-chrome.outputs.chrome-path }}
+      - name: Verify WebAssembly compilation
+        run: cd packages/core-dart && dart compile wasm bin/core_dart.dart -o build/core_dart.wasm
+      - name: Upload Dart coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          flags: dart
+          files: packages/core-dart/coverage/lcov.info
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}

@@ -1,0 +1,57 @@
+---
+title: "Credit or quarantine: deposit decisions"
+description: "Turn a routing result into a credit/quarantine decision, reconcile a batch, and run it from the CLI."
+---
+
+`extractRouting` tells you *where a deposit points*. `decideDeposit` tells you *what to do with it*, using the reason codes from [`spec/deposit-quarantine.md`](https://github.com/REDISHFISH/BLUEWHALE/blob/main/spec/deposit-quarantine.md).
+
+```ts
+import { extractRouting, decideDeposit } from "@redishfish/bluewhale-core";
+
+const decision = decideDeposit(
+  extractRouting({ destination, memoType, memoValue, sourceAccount })
+);
+
+if (decision.action === "credit") {
+  ledger.credit(decision.baseAccount, decision.routingId, amount); // routingId is a decimal string
+} else {
+  suspense.hold(txHash, decision.reason, decision.recommendedAction);
+}
+```
+
+## Reasons
+
+| Reason | Trigger |
+|---|---|
+| `QUARANTINE_CONTRACT_DESTINATION` | C-address destination |
+| `QUARANTINE_INVALID_DESTINATION` | Destination could not be parsed (SDK extension) |
+| `QUARANTINE_CONTRACT_SENDER` | `CONTRACT_SENDER_DETECTED` |
+| `QUARANTINE_INVALID_MEMO_ID` | `MEMO_ID_INVALID_FORMAT` |
+| `QUARANTINE_UNROUTABLE_MEMO` | `MEMO_TEXT_UNROUTABLE` or `UNSUPPORTED_MEMO_TYPE` |
+| `QUARANTINE_NO_ROUTING_ID` | No routing ID, or `MISSING_REQUIRED_MEMO` |
+
+Reasons are checked in that order; the first match wins. Non-blocking warnings (for example `NON_CANONICAL_ADDRESS`) are returned in `flags` and never block a credit.
+
+## Batches
+
+```ts
+import { reconcileDeposits } from "@redishfish/bluewhale-core";
+
+const { items, summary } = reconcileDeposits(inputs);
+// summary: { total, credited, quarantined, byReason, byWarning, creditsByRoute }
+```
+
+One bad row never aborts the batch. `creditsByRoute` counts credits per `baseAccount:routingId`, which makes duplicate deposits easy to spot.
+
+## CLI
+
+```bash
+# one deposit
+stellar-route --dest G... --type id --memo 42 --decide
+
+# a file of deposits: JSON array, NDJSON, or CSV (destination,memo_type,memo,source)
+stellar-route --batch deposits.csv --format table
+
+# fail a cron job / CI step when anything needs review
+stellar-route --batch deposits.json --fail-on-quarantine   # exit code 2
+```

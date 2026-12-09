@@ -1,0 +1,14 @@
+{
+  "name": "@redishfish/bluewhale-spec",
+  "version": "1.3.0",
+  "description": "Shared JSON test vectors and schema for Bluewhale",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "vectors.json",
+    "schema.json",
+    "index.js"
+  ],
+  "author": "",
+  "license": "ISC"
+}

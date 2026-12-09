@@ -1,0 +1,14 @@
+# BigInt Precision Auditor
+
+This example demonstrates how the standard JavaScript Number() constructor silently corrupts Stellar muxed account IDs when they exceed the 2^53 safety threshold (Number.MAX_SAFE_INTEGER). The @redishfish/bluewhale-core library prevents this data loss by utilizing BigInt for all 64-bit integer operations, ensuring full precision for every Stellar account ID.
+
+## Quick Start
+
+npm install
+npx tsx src/main.ts
+
+## Why This Matters
+
+Stellar muxed account IDs are uint64 values that frequently exceed the 53-bit precision limit of the JavaScript Number type. When these IDs are handled as standard numbers, the lower bits are silently truncated, leading to incorrect account routing and potential loss of funds. This library eliminates this entire class of bugs by enforcing BigInt usage for all numeric transformations.
+
+[Back to bluewhale](https://github.com/REDISHFISH/BLUEWHALE)

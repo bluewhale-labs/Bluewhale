@@ -1,0 +1,31 @@
+---
+title: "Spec Overview"
+description: "Why the spec is the most important part of the project."
+icon: "microscope"
+---
+
+Bluewhale is a **spec-first** project. This means that the shared `vectors.json` file is the ultimate source of truth for how all packages must behave.
+
+## What is vectors.json?
+
+A collection of 100+ test cases that cover every possible combination of:
+- G, M, and C addresses.
+- Valid and invalid checksums.
+- All memo types (ID, TEXT, HASH, RETURN).
+- Numeric and non-numeric text values.
+- Edge cases like `uint64` max value and JavaScript precision "canaries".
+- SEP-0007 payment URIs with percent-encoded `memo` parameters, including escaped spaces, symbols, and non-ASCII UTF-8 sequences.
+
+## SEP-0007 Memo Encoding
+
+SEP-0007 payment URIs may carry a `memo` query parameter whose value is percent-encoded. Implementations must URL-decode the raw parameter before assigning it to `routingResult.memo`, so that:
+
+- `memo=Invoice%20%231234` decodes to `Invoice #1234`.
+- Percent-encoded symbols (e.g. `%26`, `%3D`) decode to their literal characters.
+- Non-ASCII UTF-8 byte sequences (e.g. `%E2%9C%93` for `✓`) decode to the corresponding Unicode string.
+
+The vectors also include negative cases for malformed percent encodings — such as an invalid escape like `%GG` or a trailing `%` — which must be rejected rather than silently passed through.
+
+## Shared Versioning
+
+The `spec_version` field in `vectors.json` governs the versioning of all three implementation packages. If the spec version jumps to `2.0.0`, all packages must jump to `2.0.0` to maintain compliance.
